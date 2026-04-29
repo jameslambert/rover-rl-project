@@ -1,0 +1,63 @@
+[env]
+world_size = 1.0
+depot_x = 0.08
+depot_y = 0.08
+depot_radius = 0.10
+max_steps = 180
+battery_capacity = 1.0
+mass_capacity = 1.0
+value_capacity = 1.6
+move_step = 0.05
+move_cost = 0.004
+move_battery_cost = 0.036
+mass_move_coeff = 0.70
+drill_cost = 0.025
+drill_battery_cost = 0.065
+deposit_cost = 0.010
+failed_action_penalty = 0.020
+battery_empty_penalty = 0.000
+deposit_multiplier = 2.00
+deposit_bonus = 0.00
+drill_mass = 0.12
+motion_actions = 12
+
+[field]
+base_level = 0.05
+peak_amplitudes = [1.00, 0.82, 0.63]
+peak_centers_x = [0.78, 0.34, 0.64]
+peak_centers_y = [0.76, 0.66, 0.24]
+peak_sigmas = [0.12, 0.10, 0.17]
+ridge_amplitude = 0.09
+ridge_freq_x = 3.0
+ridge_freq_y = 2.0
+
+[training]
+seed = 7
+episodes = 1200
+gamma = 0.99
+eval_every = 50
+eval_episodes = 20
+save_every = 1
+show_progress = true
+progress_every_episodes = 10
+
+[dqn]
+learning_rate = 0.0005
+buffer_capacity = 50000
+batch_size = 64
+learning_starts = 1000
+train_every = 4
+gradient_updates = 1
+target_sync_every = 500
+epsilon_start = 1.00
+epsilon_end = 0.05
+epsilon_decay_steps = 200000
+hidden_dims = [128, 128]
+
+[shaping]
+enabled = true
+purity_weight = 0.12
+cargo_weight = 0.62
+depot_weight = 0.56
+battery_weight = 0.06
+reserve_weight = 0.44
