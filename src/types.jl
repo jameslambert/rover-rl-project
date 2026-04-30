@@ -13,11 +13,14 @@ const ACTIONS = (
     DEFAULT_MOTION_ACTIONS...,
     :drill,
     :deposit,
+    :complete,
 )
 
 const DRILL_ACTION = length(DEFAULT_MOTION_ACTIONS) + 1
 const DEPOSIT_ACTION = length(DEFAULT_MOTION_ACTIONS) + 2
+const COMPLETE_ACTION = length(DEFAULT_MOTION_ACTIONS) + 3
 
+# Default motion set
 const ACTION_DELTAS = (
     (0.0f0, 1.0f0),
     (0.0f0, -1.0f0),
@@ -31,7 +34,7 @@ const ACTION_DELTAS = (
     (0.0f0, 0.0f0),
 )
 
-# custom motion action counts
+# Configs can ask for more headings without changing the rest of the action list
 function motionActionCount(cfg)
     if hasproperty(cfg, :env) && hasproperty(cfg.env, :motion_actions)
         return Int(cfg.env.motion_actions)
@@ -39,12 +42,14 @@ function motionActionCount(cfg)
     return length(DEFAULT_MOTION_ACTIONS)
 end
 
-# place drill after motion actions
+# Drill always comes right after the motion actions
 drillAction(cfg) = motionActionCount(cfg) + 1
-# place deposit after motion and drill actions
+# Deposit follows drill
 depositAction(cfg) = motionActionCount(cfg) + 2
+# Complete is the final non-motion action
+completeAction(cfg) = motionActionCount(cfg) + 3
 
-# generate evenly spaced movement directions
+# Make evenly spaced rover headings around the compass
 function motionActionDeltas(cfg)
     n = motionActionCount(cfg)
     if n == length(DEFAULT_MOTION_ACTIONS)
@@ -69,7 +74,7 @@ struct RoverState{T<:Real}
     carried_value::T
 end
 
-# copy rover state values explicitly
+# RoverState is tiny, so copying it explicitly is cheap and clear
 Base.copy(s::RoverState{T}) where {T} = RoverState{T}(s.x, s.y, s.battery, s.carried_mass, s.carried_value)
 
 abstract type AbstractResourceEnv end
@@ -89,6 +94,7 @@ mutable struct DiscreteResourceEnv{T<:Real} <: AbstractResourceEnv
     actions_taken::Vector{Int}
 end
 
+# Continuous-state environment carries the same mission log as the tabular one
 mutable struct ContinuousResourceEnv{T<:Real} <: AbstractResourceEnv
     cfg
     field::Matrix{T}
@@ -104,6 +110,7 @@ mutable struct ContinuousResourceEnv{T<:Real} <: AbstractResourceEnv
     actions_taken::Vector{Int}
 end
 
+# One row of training history per episode
 Base.@kwdef mutable struct TrainingHistory
     episodes::Vector{Int} = Int[]
     steps::Vector{Int} = Int[]
@@ -118,6 +125,7 @@ Base.@kwdef mutable struct TrainingHistory
     loss::Vector{Float64} = Float64[]
 end
 
+# One transition sample for experience replay
 struct Transition
     state::Vector{Float32}
     action::Int
@@ -126,15 +134,17 @@ struct Transition
     done::Bool
 end
 
+# Buffer storage for DQN experience replay
 mutable struct ReplayBuffer
     capacity::Int
     data::Vector{Transition}
     position::Int
 end
 
-# construct empty replay storage
+# Start replay storage empty and point at the first write slot
 ReplayBuffer(capacity::Int) = ReplayBuffer(capacity, Transition[], 1)
 
+# DQN agent state - online network, target network, replay, and update counters
 mutable struct DQNAgent
     q
     target_q

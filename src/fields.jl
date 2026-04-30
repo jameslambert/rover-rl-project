@@ -1,4 +1,4 @@
-# evaluate resource quality at a point
+# Resource field model - smooth ore peaks plus ridges
 function resourcePurity(cfg, x::Real, y::Real)
     fieldCfg = cfg.field
     v = Float32(fieldCfg.base_level)
@@ -25,7 +25,7 @@ function resourcePurity(cfg, x::Real, y::Real)
     return clamp(v + ridge, 0f0, maxPurity)
 end
 
-# sample the resource field for plotting and lookup
+# Sample the resource field onto a grid for plots and tabular lookup
 function fieldGrid(cfg; nx::Int = 100, ny::Int = 100)
     xs = collect(range(0f0, Float32(cfg.env.world_size), length = nx))
     ys = collect(range(0f0, Float32(cfg.env.world_size), length = ny))

@@ -1,12 +1,12 @@
-# expose the configured action range
+# Action IDs
 function actions(env::AbstractResourceEnv)
-    return 1:depositAction(env.cfg)
+    return 1:completeAction(env.cfg)
 end
 
-# share terminal checks across environments
+# Common done flag for both tabular and continuous worlds
 terminated(env::AbstractResourceEnv) = env.done
 
-# measure return distance for rewards and heuristics
+# Straight-line distance back to the depot, used by rewards and return logic
 function distanceToDepot(state::RoverState, cfg)
     return hypot(
         Float32(state.x) - Float32(cfg.env.depot_x),
@@ -14,23 +14,23 @@ function distanceToDepot(state::RoverState, cfg)
     )
 end
 
-# normalize depot distance features
+# Largest possible depot distance, used to normalize continuous observations
 function maxDepotDistance(cfg)
     return hypot(Float32(cfg.env.world_size), Float32(cfg.env.world_size))
 end
 
-# switch between normalized and physical rewards
+# Some configs use physical USD costs, older ones use normalized rewards
 function hasEconomics(cfg)
     return hasproperty(cfg, :economics)
 end
 
-# fall back when economics are absent
+# Pull a physical cost/value when present, otherwise use the older fallback
 function economicValue(cfg, name::Symbol, fallback::Real)
     hasEconomics(cfg) || return Float32(fallback)
     return hasproperty(cfg.economics, name) ? Float32(getproperty(cfg.economics, name)) : Float32(fallback)
 end
 
-# start each episode at the depot
+# Every episode starts parked at the depot with an empty hopper
 function initialState(cfg; snap_to_grid::Bool = false)
     x = Float32(cfg.env.depot_x)
     y = Float32(cfg.env.depot_y)
@@ -49,7 +49,7 @@ function initialState(cfg; snap_to_grid::Bool = false)
     )
 end
 
-# preserve the environment while clearing traces
+# Clear the log while keeping the environment object itself
 function emptyLogs!(env::AbstractResourceEnv)
     empty!(env.trajectory)
     empty!(env.rewards)
@@ -58,7 +58,7 @@ function emptyLogs!(env::AbstractResourceEnv)
     return env
 end
 
-# build the tabular environment
+# Build the discretized MDP version used by tabular Q-learning
 function DiscreteResourceEnv(cfg)
     fg = fieldGrid(cfg; nx = cfg.discretization.nx, ny = cfg.discretization.ny)
     s0 = initialState(cfg; snap_to_grid = true)
@@ -79,7 +79,7 @@ function DiscreteResourceEnv(cfg)
     return reset!(env)
 end
 
-# build the continuous environment
+# Build the continuous-state version used by DQN
 function ContinuousResourceEnv(cfg; field_resolution::Int = 128)
     fg = fieldGrid(cfg; nx = field_resolution, ny = field_resolution)
     s0 = initialState(cfg; snap_to_grid = false)
@@ -100,7 +100,7 @@ function ContinuousResourceEnv(cfg; field_resolution::Int = 128)
     return reset!(env)
 end
 
-# reuse allocations between tabular episodes
+# Reset the tabular rover without reallocating the whole environment
 function reset!(env::DiscreteResourceEnv)
     env.state = initialState(env.cfg; snap_to_grid = true)
     env.t = 0
@@ -112,7 +112,7 @@ function reset!(env::DiscreteResourceEnv)
     return emptyLogs!(env)
 end
 
-# reuse allocations between continuous episodes
+# Reset the continuous rover without reallocating the whole environment
 function reset!(env::ContinuousResourceEnv)
     env.state = initialState(env.cfg; snap_to_grid = false)
     env.t = 0
@@ -124,20 +124,20 @@ function reset!(env::ContinuousResourceEnv)
     return emptyLogs!(env)
 end
 
-# map position into a tabular index
+# State aggregation - map physical position into a grid bin
 function positionBin(x::Real, n::Int, world_size::Real)
     idx = round(Int, 1 + (Float32(x) / Float32(world_size)) * (n - 1))
     return clamp(idx, 1, n)
 end
 
-# map resource levels into tabular bins
+# State aggregation for battery, mass, and carried value
 function resourceBin(v::Real, n::Int, maxv::Real)
     frac = Float32(v) / max(Float32(maxv), 1f-6)
     idx = floor(Int, clamp(frac, 0f0, 0.9999f0) * n) + 1
     return clamp(idx, 1, n)
 end
 
-# map a tabular index back to position
+# Use the bin center as the rover's physical tabular position
 function positionFromIndex(i::Int, n::Int, world_size::Real)
     if n == 1
         return 0f0
@@ -145,7 +145,7 @@ function positionFromIndex(i::Int, n::Int, world_size::Real)
     return Float32(world_size) * Float32(i - 1) / Float32(n - 1)
 end
 
-# encode state for the rover
+# Tabular state - the MDP state is a tuple of bins
 function observe(env::DiscreteResourceEnv)
     cfg = env.cfg
     s = env.state
@@ -158,7 +158,7 @@ function observe(env::DiscreteResourceEnv)
     )
 end
 
-# encode state for the learner
+# DQN state - normalized continuous features plus local purity
 function observe(env::ContinuousResourceEnv)
     cfg = env.cfg
     s = env.state
@@ -173,7 +173,7 @@ function observe(env::ContinuousResourceEnv)
     ]
 end
 
-# price motion in normalized or physical units
+# Motion reward model - charge distance, load, energy, and wear
 function moveCost(cfg, distance::Float32, carriedMass::Float32)
     massFrac = carriedMass / Float32(cfg.env.mass_capacity)
     multiplier = 1f0 + Float32(cfg.env.mass_move_coeff) * massFrac
@@ -185,21 +185,53 @@ function moveCost(cfg, distance::Float32, carriedMass::Float32)
     return Float32(cfg.env.move_cost) * distance * multiplier
 end
 
-# charge mobility energy by distance and load
+# Battery draw grows with distance and carried mass
 function moveBatteryCost(cfg, distance::Float32, carriedMass::Float32)
     massFrac = carriedMass / Float32(cfg.env.mass_capacity)
     return Float32(cfg.env.move_battery_cost) * distance * (1f0 + Float32(cfg.env.mass_move_coeff) * massFrac)
 end
 
-# depot only actions by radius
+# Depot only actions are allowed inside this radius
 nearDepot(s::RoverState, cfg) = distanceToDepot(s, cfg) <= Float32(cfg.env.depot_radius)
 
-# support configs that disable depot drilling
+# Mission completion threshold is stored as a battery fraction
+function completionBatteryThreshold(cfg)
+    return hasproperty(cfg.env, :complete_battery_threshold) ? Float32(cfg.env.complete_battery_threshold) : 0.12f0
+end
+
+# Completion is only available after returning empty to the depot
+function completionAvailable(s::RoverState, cfg)
+    return nearDepot(s, cfg) &&
+           s.carried_value <= 1f-6 &&
+           s.carried_mass <= 1f-6
+end
+
+# Clean termination - empty rover, at depot, near reserve battery
+function completionAllowed(s::RoverState, cfg)
+    batteryFrac = s.battery / max(Float32(cfg.env.battery_capacity), 1f-6)
+    return completionAvailable(s, cfg) && batteryFrac <= completionBatteryThreshold(cfg)
+end
+
+# Early completion penalty makes "quit while still useful" less attractive
+function earlyCompletionPenalty(cfg, s::RoverState)
+    threshold = completionBatteryThreshold(cfg)
+    batteryFrac = s.battery / max(Float32(cfg.env.battery_capacity), 1f-6)
+    surplusFrac = clamp((batteryFrac - threshold) / max(1f0 - threshold, 1f-6), 0f0, 1f0)
+    basePenalty = economicValue(cfg, :failed_action_cost, cfg.env.failed_action_penalty)
+    extraPenalty = economicValue(
+        cfg,
+        :completion_early_cost,
+        hasproperty(cfg.env, :complete_early_penalty) ? Float32(cfg.env.complete_early_penalty) : basePenalty,
+    )
+    return basePenalty + extraPenalty * surplusFrac
+end
+
+# Some runs forbid drilling at the depot to avoid local farming (in config)
 function depotDrillingAllowed(cfg)
     return hasproperty(cfg.env, :allow_depot_drilling) ? Bool(cfg.env.allow_depot_drilling) : true
 end
 
-# keep continuous motion in physical bounds
+# Continuous rover motion clamped to the square operating area
 function applyContinuousMove(env::ContinuousResourceEnv, a::Int)
     cfg = env.cfg
     s = env.state
@@ -217,7 +249,7 @@ function applyContinuousMove(env::ContinuousResourceEnv, a::Int)
     return -moveCost(cfg, distance, s.carried_mass)
 end
 
-# snap motion to the tabular grid
+# Tabular rover motion snaps the candidate point back onto the grid
 function applyDiscreteMove(env::DiscreteResourceEnv, a::Int)
     cfg = env.cfg
     s = env.state
@@ -239,7 +271,7 @@ function applyDiscreteMove(env::DiscreteResourceEnv, a::Int)
     return -moveCost(cfg, distance, s.carried_mass)
 end
 
-# convert local resource quality into carried value
+# Drill action - convert local purity into mass and carried dollar value
 function applyDrill(env::AbstractResourceEnv)
     cfg = env.cfg
     s = env.state
@@ -266,7 +298,7 @@ function applyDrill(env::AbstractResourceEnv)
     return -Float32(cfg.env.drill_cost)
 end
 
-# pay out cargo only at the depot
+# Deposit action - cash out carried value only when the rover is home
 function applyDeposit(env::AbstractResourceEnv)
     cfg = env.cfg
     s = env.state
@@ -285,14 +317,30 @@ function applyDeposit(env::AbstractResourceEnv)
     return reward
 end
 
-# termination and trajectory logging
+# Complete action - a clean stop instead of burning down the last battery which causes negative reward
+function applyComplete(env::AbstractResourceEnv)
+    cfg = env.cfg
+    s = env.state
+    if !completionAvailable(s, cfg)
+        return -economicValue(cfg, :failed_action_cost, cfg.env.failed_action_penalty)
+    end
+
+    env.done = true
+    if !completionAllowed(s, cfg)
+        return -earlyCompletionPenalty(cfg, s)
+    end
+
+    return economicValue(cfg, :completion_bonus, hasEconomics(cfg) ? 5000f0 : 0.18f0)
+end
+
+# End of step bookkeeping for time cost, terminal checks, and log
 function finalizeStep!(env::AbstractResourceEnv, a::Int, reward::Float32)
     env.t += 1
     reward -= economicValue(env.cfg, :time_step_cost, 0f0)
-    if env.state.battery <= 1f-6
+    if !env.done && env.state.battery <= 1f-6
         env.done = true
         reward -= economicValue(env.cfg, :battery_empty_cost, env.cfg.env.battery_empty_penalty)
-    elseif env.t >= env.cfg.env.max_steps
+    elseif !env.done && env.t >= env.cfg.env.max_steps
         env.done = true
     end
 
@@ -302,7 +350,7 @@ function finalizeStep!(env::AbstractResourceEnv, a::Int, reward::Float32)
     return reward
 end
 
-# tabular actions through one step call
+# Tabular MDP transition
 function act!(env::DiscreteResourceEnv, a::Int)
     terminated(env) && error("Cannot call act! on a terminated environment. Call reset! first.")
     move_actions = motionActionCount(env.cfg)
@@ -310,13 +358,17 @@ function act!(env::DiscreteResourceEnv, a::Int)
         applyDiscreteMove(env, a)
     elseif a == drillAction(env.cfg)
         applyDrill(env)
-    else
+    elseif a == depositAction(env.cfg)
         applyDeposit(env)
+    elseif a == completeAction(env.cfg)
+        applyComplete(env)
+    else
+        -economicValue(env.cfg, :failed_action_cost, env.cfg.env.failed_action_penalty)
     end
     return finalizeStep!(env, a, reward)
 end
 
-# continuous actions through one step call
+# Continuous-state transition
 function act!(env::ContinuousResourceEnv, a::Int)
     terminated(env) && error("Cannot call act! on a terminated environment. Call reset! first.")
     move_actions = motionActionCount(env.cfg)
@@ -324,8 +376,12 @@ function act!(env::ContinuousResourceEnv, a::Int)
         applyContinuousMove(env, a)
     elseif a == drillAction(env.cfg)
         applyDrill(env)
-    else
+    elseif a == depositAction(env.cfg)
         applyDeposit(env)
+    elseif a == completeAction(env.cfg)
+        applyComplete(env)
+    else
+        -economicValue(env.cfg, :failed_action_cost, env.cfg.env.failed_action_penalty)
     end
     return finalizeStep!(env, a, reward)
 end

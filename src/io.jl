@@ -1,4 +1,4 @@
-# create timestamped run output folders
+# Each training run gets its own timestamped folder
 function makeRunDir(label::AbstractString)
     stamp = Dates.format(Dates.now(), "yyyymmdd_HHMMSS")
     runDir = joinpath(@__DIR__, "..", "runs", string(label, "_", stamp))
@@ -6,16 +6,16 @@ function makeRunDir(label::AbstractString)
     return runDir
 end
 
-# serialize a trained policy artifact
+# Serialize a trained policy or Q table
 function savePolicy(path::AbstractString, policy)
     serialize(path, policy)
     return path
 end
 
-# load a serialized policy artifact
+# Load the saved policy back for evaluation
 loadPolicy(path::AbstractString) = deserialize(path)
 
-# save a compact run summary
+# Write the short run summary
 function writeSummary(path::AbstractString, algorithm::AbstractString, history::TrainingHistory; cfg = nothing)
     lastEval = findlast(!isnan, history.eval_return)
     rewardUnit = isnothing(cfg) || !hasproperty(cfg, :units) || !hasproperty(cfg.units, :reward_unit) ? "" : " " * String(cfg.units.reward_unit)

@@ -1,4 +1,4 @@
-# score useful progress toward mission goals
+# Potential function for reward shaping encourages states that look mission-useful
 function shapingPotential(state::RoverState, cfg)
     shaping = cfg.shaping
     purityTerm = Float32(shaping.purity_weight) * resourcePurity(cfg, state.x, state.y)
@@ -18,7 +18,7 @@ function shapingPotential(state::RoverState, cfg)
     return purityTerm + cargoTerm + returnTerm + batteryTerm + reserveTerm
 end
 
-# add potential shaping without changing optimality
+# Potential-based shaping - add progress hints without changing the final task or optimal policy. Used the potential function from class
 function shapedReward(raw_reward::Real, state::RoverState, nextState::RoverState, done::Bool, gamma::Real, cfg)
     cfg.shaping.enabled || return Float32(raw_reward)
     betaS = shapingPotential(state, cfg)

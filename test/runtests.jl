@@ -1,23 +1,44 @@
 using Test
 using RoverExtraction
 
+# Tests created with help of CHATGPT
+
 @testset "Environment smoke tests" begin
     cfgMin = loadConfig(joinpath(@__DIR__, "..", "configs", "minimum.toml"))
     envD = DiscreteResourceEnv(cfgMin)
-    @test length(actions(envD)) == cfgMin.env.motion_actions + 2
+    @test length(actions(envD)) == cfgMin.env.motion_actions + 3
     @test observe(envD) isa NTuple{5, Int}
     @test !(drillAction(cfgMin) in validActions(envD))
     @test !(depositAction(cfgMin) in validActions(envD))
+    @test !(completeAction(cfgMin) in validActions(envD))
     r1 = act!(envD, 1)
     @test r1 <= 0
     reset!(envD)
     @test !terminated(envD)
+    rEarlyComplete = act!(envD, completeAction(cfgMin))
+    @test rEarlyComplete < 0
+    @test terminated(envD)
 
     cfgBase = loadConfig(joinpath(@__DIR__, "..", "configs", "base.toml"))
     envC = ContinuousResourceEnv(cfgBase)
     @test length(observe(envC)) == 7
+    @test drillAction(cfgBase) in validActions(envC)
+    @test !(depositAction(cfgBase) in validActions(envC))
+    @test !(completeAction(cfgBase) in validActions(envC))
+    earlyContinuousReward = act!(envC, completeAction(cfgBase))
+    @test earlyContinuousReward < 0
+    @test terminated(envC)
+
+    reset!(envC)
     r2 = act!(envC, drillAction(cfgBase))
     @test r2 <= 0
+
+    reset!(envC)
+    envC.state = RoverState(Float32(cfgBase.env.depot_x), Float32(cfgBase.env.depot_y), 0.05f0, 0f0, 0f0)
+    @test completeAction(cfgBase) in validActions(envC)
+    rComplete = act!(envC, completeAction(cfgBase))
+    @test rComplete > 0
+    @test terminated(envC)
 
     reset!(envD)
     southD = argmin(last.(motionActionDeltas(cfgMin)))
@@ -62,7 +83,7 @@ end
     result = trainTabular(env, smokeCfg)
     @test length(result.history.episodes) == smokeCfg.training.episodes
     @test size(result.Q, 6) == length(actions(env))
-    @test length(actions(env)) == smokeCfg.env.motion_actions + 2
+    @test length(actions(env)) == smokeCfg.env.motion_actions + 3
 end
 
 @testset "DQN smoke training" begin
@@ -89,4 +110,7 @@ end
     result = trainDqn(env, smokeCfg)
     @test length(result.history.episodes) == smokeCfg.training.episodes
     @test result.agent.total_steps > 0
+    evalA = evaluateDqn(env, result.agent; n_episodes = 2, gamma = smokeCfg.training.gamma, seed = 1)
+    evalB = evaluateDqn(env, result.agent; n_episodes = 2, gamma = smokeCfg.training.gamma, seed = 99)
+    @test evalA.mean_reward == evalB.mean_reward
 end

@@ -1,4 +1,4 @@
-# smooth noisy training curves
+# Moving average for the noisy learning curves
 function movingAverage(y::AbstractVector{<:Real}; window::Int = 20)
     n = length(y)
     out = zeros(Float64, n)
@@ -9,7 +9,7 @@ function movingAverage(y::AbstractVector{<:Real}; window::Int = 20)
     return out
 end
 
-# record metrics in one append path
+# Keep every episode metric lined up in one path
 function pushHistory!(history::TrainingHistory; episode::Int, steps::Int, raw_return::Real, train_return::Real,
                         eval_return::Real, deposited_value::Real, total_distance::Real, drill_count::Int,
                         deposit_count::Int, epsilon::Real, loss::Real)
@@ -27,7 +27,7 @@ function pushHistory!(history::TrainingHistory; episode::Int, steps::Int, raw_re
     return history
 end
 
-# persist history in stable tsv form
+# Save history as TSV
 function saveHistory(path::AbstractString, history::TrainingHistory)
     open(path, "w") do io
         println(io, join((
@@ -53,7 +53,7 @@ function saveHistory(path::AbstractString, history::TrainingHistory)
     return path
 end
 
-# read saved training history
+# Load a saved TSV history
 function loadHistory(path::AbstractString)
     lines = readlines(path)
     history = TrainingHistory()

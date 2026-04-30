@@ -1,4 +1,4 @@
-# tabular exploration by episode
+# Epsilon-greedy exploration
 function epsilonByEpisode(cfg, episode::Int)
     start = Float32(cfg.tabular.epsilon_start)
     finish = Float32(cfg.tabular.epsilon_end)
@@ -7,7 +7,7 @@ function epsilonByEpisode(cfg, episode::Int)
     return start + frac * (finish - start)
 end
 
-# read the tabular update mode
+# Pick which tabular update rule this run is using
 function tabularMethod(cfg)
     if hasproperty(cfg.tabular, :method)
         return Symbol(lowercase(String(cfg.tabular.method)))
@@ -15,16 +15,18 @@ function tabularMethod(cfg)
     return :q_learning
 end
 
-# read eligibility trace decay
+# Old functions for SARSA, tried using this to see how it compared to tabular q-learning
+
+# Eligibility traces use lambda to decide how far back credit should reach
 traceLambda(cfg) = hasproperty(cfg.tabular, :lambda) ? Float32(cfg.tabular.lambda) : 0f0
-# read planning depth from config
+# Rollout depth is the short lookahead horizon for the trial policy
 rolloutDepth(cfg) = hasproperty(cfg.tabular, :rollout_depth) ? Int(cfg.tabular.rollout_depth) : 0
-# read rollout sample count
+# More rollout samples means more averaging before choosing an action
 rolloutSamples(cfg) = hasproperty(cfg.tabular, :rollout_samples) ? Int(cfg.tabular.rollout_samples) : 1
-# read heuristic guidance probability
+# This is the small chance that exploration uses guided rollout instead of random motion
 rolloutGuidanceProb(cfg) = hasproperty(cfg.tabular, :rollout_guidance_prob) ? Float32(cfg.tabular.rollout_guidance_prob) : 0f0
 
-# label run outputs by selected method
+# Keep run folder names tied to the tabular method we actually used
 function tabularAlgorithmName(cfg)
     method = tabularMethod(cfg)
     if method == :sarsa_lambda
@@ -35,7 +37,7 @@ function tabularAlgorithmName(cfg)
     return "tabular_q_learning"
 end
 
-# derive q table dimensions from config
+# The Q table is the discretized state space plus actions
 function stateShape(env::DiscreteResourceEnv)
     cfg = env.cfg
     return (
@@ -48,12 +50,12 @@ function stateShape(env::DiscreteResourceEnv)
     )
 end
 
-# allocate one q value per state action pair
+# Create empty Q table
 function initQTable(env::DiscreteResourceEnv)
     return zeros(Float32, stateShape(env)...)
 end
 
-# break q value ties randomly
+# Greedy policy with random tie-breaking from class
 function greedyAction(Q::Array{Float32, 6}, stateIdx::NTuple{5, Int}; rng = Random.default_rng())
     values = collect(@view Q[stateIdx..., :])
     best = maximum(values)
@@ -61,8 +63,8 @@ function greedyAction(Q::Array{Float32, 6}, stateIdx::NTuple{5, Int}; rng = Rand
     return rand(rng, candidates)
 end
 
-# exclude blocked motion actions
-function validMotionActions(env::DiscreteResourceEnv)
+# Screen out motion actions that would just push into the world boundary
+function validMotionActions(env::AbstractResourceEnv)
     cfg = env.cfg
     s = env.state
     valid = Int[]
@@ -75,8 +77,8 @@ function validMotionActions(env::DiscreteResourceEnv)
     return valid
 end
 
-# filter actions that can change state
-function validActions(env::DiscreteResourceEnv)
+# Allowed-action filtering keeps the policy from learning on impossible choices
+function validActions(env::AbstractResourceEnv)
     cfg = env.cfg
     s = env.state
     valid = validMotionActions(env)
@@ -92,10 +94,14 @@ function validActions(env::DiscreteResourceEnv)
         push!(valid, depositAction(cfg))
     end
 
+    if completionAllowed(s, cfg)
+        push!(valid, completeAction(cfg))
+    end
+
     return isempty(valid) ? collect(actions(env)) : valid
 end
 
-# restrict greedy choice to feasible actions
+# Greedy action selection, but only over actions the rover can really take
 function greedyValidAction(env::DiscreteResourceEnv, Q::Array{Float32, 6}; rng = Random.default_rng())
     stateIdx = observe(env)
     candidates = validActions(env)
@@ -104,19 +110,19 @@ function greedyValidAction(env::DiscreteResourceEnv, Q::Array{Float32, 6}; rng =
     return rand(rng, bestActions)
 end
 
-# bootstrap only over feasible actions
+# Bellman backup helper
 function maxValidQ(env::DiscreteResourceEnv, Q::Array{Float32, 6})
     stateIdx = observe(env)
     return maximum(a -> Q[stateIdx..., a], validActions(env))
 end
 
-# estimate battery left after returning home
+# Quick reserve check: how much battery would be left after going to depot
 function returnBatteryMargin(state::RoverState, cfg)
     required = moveBatteryCost(cfg, distanceToDepot(state, cfg), state.carried_mass)
     return state.battery - required
 end
 
-# choose a reachable high value region
+# Lightweight target selection for rollout guidance toward a useful ore patch. Like a heuristic policy to help the agent learn
 function targetResourcePeak(env::AbstractResourceEnv)
     cfg = env.cfg
     s = env.state
@@ -138,7 +144,7 @@ function targetResourcePeak(env::AbstractResourceEnv)
     return (xPeaks[bestIdx], yPeaks[bestIdx])
 end
 
-# predict motion without mutating state
+# Motion model preview for lookahead - this does not move the real rover
 function nextMotionState(env::ContinuousResourceEnv, a::Int)
     cfg = env.cfg
     s = env.state
@@ -149,7 +155,7 @@ function nextMotionState(env::ContinuousResourceEnv, a::Int)
     return (xNew, yNew)
 end
 
-# predict motion without mutating state
+# Snapped back to the tabular grid
 function nextMotionState(env::DiscreteResourceEnv, a::Int)
     cfg = env.cfg
     s = env.state
@@ -165,7 +171,7 @@ function nextMotionState(env::DiscreteResourceEnv, a::Int)
     )
 end
 
-# choose a feasible step toward a target
+# Greedy one-step steering toward a target point, used in hueristics
 function bestMotionActionToward(env::AbstractResourceEnv, targetX::Real, targetY::Real; rng = Random.default_rng())
     cfg = env.cfg
     s = env.state
@@ -185,7 +191,7 @@ function bestMotionActionToward(env::AbstractResourceEnv, targetX::Real, targetY
     return bestAction
 end
 
-# guide rollouts with mission intent
+# Rollout policy - a simple mission heuristic used during lookahead
 function heuristicRolloutAction(env::AbstractResourceEnv; rng = Random.default_rng())
     cfg = env.cfg
     s = env.state
@@ -194,14 +200,22 @@ function heuristicRolloutAction(env::AbstractResourceEnv; rng = Random.default_r
     purity = resourcePurity(cfg, s.x, s.y)
     drillIdx = drillAction(cfg)
     depositIdx = depositAction(cfg)
+    completeIdx = completeAction(cfg)
+
+    if completionAllowed(s, cfg)
+        # If the mission is done the rollout should stop there
+        return completeIdx
+    end
 
     if nearDepot(s, cfg) && carriedValue > 1f-4
+        # Depositing cargo beats wandering around with money in the rover
         return depositIdx
     end
 
     reserveMargin = returnBatteryMargin(s, cfg)
     reserveFrac = reserveMargin / max(Float32(cfg.env.battery_capacity), 1f-6)
     if carriedValue > 1f-4 && reserveFrac < 0.12f0
+        # Low reserve with cargo means head home first
         return bestMotionActionToward(env, cfg.env.depot_x, cfg.env.depot_y; rng = rng)
     end
 
@@ -213,18 +227,21 @@ function heuristicRolloutAction(env::AbstractResourceEnv; rng = Random.default_r
     hasCapacity = carriedMass <= Float32(cfg.env.mass_capacity) - Float32(cfg.env.drill_mass) / 2f0
     depotDrillOk = !hasproperty(cfg.env, :allow_depot_drilling) || Bool(cfg.env.allow_depot_drilling) || !nearDepot(s, cfg)
     if depotDrillOk && purity >= 0.45f0 && enoughBatteryForDrill && hasCapacity
+        # Drill when the local field is worth it and we still have a way back
         return drillIdx
     end
 
     if reserveFrac < 0.25f0
+        # Do not wait until the battery situation is desperate before returning
         return bestMotionActionToward(env, cfg.env.depot_x, cfg.env.depot_y; rng = rng)
     end
 
+    # Otherwise point the rover at the best-looking reachable peak
     targetX, targetY = targetResourcePeak(env)
     return bestMotionActionToward(env, targetX, targetY; rng = rng)
 end
 
-# estimate rollout value after a trial action
+# Rollout evaluation - simulate a few steps, then go to Q table
 function rolloutReturn(env::DiscreteResourceEnv, Q, depth::Int, gamma::Float32, cfg; rng = Random.default_rng())
     total = 0f0
     discount = 1f0
@@ -246,7 +263,7 @@ function rolloutReturn(env::DiscreteResourceEnv, Q, depth::Int, gamma::Float32, 
     return total
 end
 
-# score actions with short simulated rollouts
+# Rollout lookahead from class - try each feasible action in a copied environment
 function rolloutLookaheadAction(env::DiscreteResourceEnv, Q; gamma::Real = 0.99, depth::Int = 4, n_rollouts::Int = 1, rng = Random.default_rng())
     cfg = env.cfg
     gammaF = Float32(gamma)
@@ -277,7 +294,7 @@ function rolloutLookaheadAction(env::DiscreteResourceEnv, Q; gamma::Real = 0.99,
     return bestAction
 end
 
-# balance exploration greedy action and rollout guidance
+# Behavior policy - mix greedy action based on Q table, random exploration, and occasional hueristic rollout guidance
 function behaviorAction(env::DiscreteResourceEnv, Q, cfg, episode::Int; rng = Random.default_rng())
     epsilon = epsilonByEpisode(cfg, episode)
     if rand(rng) >= epsilon
@@ -298,7 +315,7 @@ function behaviorAction(env::DiscreteResourceEnv, Q, cfg, episode::Int; rng = Ra
     return rand(rng, validActions(env))
 end
 
-# run one greedy tabular episode
+# Evaluation rollout with exploration turned off
 function evaluateOneTabular(env::DiscreteResourceEnv, Q; gamma::Real = 0.99, rng = Random.default_rng())
     rolloutEnv = deepcopy(env)
     reset!(rolloutEnv)
@@ -316,7 +333,7 @@ function evaluateOneTabular(env::DiscreteResourceEnv, Q; gamma::Real = 0.99, rng
     return (reward = Float64(totalReward), discounted = Float64(totalDiscounted), env = rolloutEnv)
 end
 
-# average greedy tabular rollouts
+# Average several evaluation rollouts so one tiebreak does not dominate the score
 function evaluateTabular(env::DiscreteResourceEnv, Q; n_episodes::Int = 10, gamma::Real = 0.99, seed::Int = 0)
     rng = MersenneTwister(seed)
     rewards = Float64[]
@@ -329,7 +346,7 @@ function evaluateTabular(env::DiscreteResourceEnv, Q; n_episodes::Int = 10, gamm
     return (mean_reward = mean(rewards), trajectory = finalEnv.trajectory, env = finalEnv)
 end
 
-# decay learning rate over long runs
+# Learning-rate schedule
 function alphaByEpisode(cfg, episode::Int)
     start = Float32(cfg.tabular.alpha)
     hasproperty(cfg.tabular, :alpha_end) || return start
@@ -341,30 +358,13 @@ function alphaByEpisode(cfg, episode::Int)
     return start + frac * (finish - start)
 end
 
-# drop negligible traces during sarsa updates
-function decayTraces!(traces::Dict{NTuple{6, Int}, Float32}, factor::Float32)
-    expired = NTuple{6, Int}[]
-    for (key, value) in traces
-        newValue = value * factor
-        if newValue <= 1f-5
-            push!(expired, key)
-        else
-            traces[key] = newValue
-        end
-    end
-    for key in expired
-        delete!(traces, key)
-    end
-    return traces
-end
-
-# apply off policy q learning updates
+# Q-learning update: off-policy temporal-difference backup.
 function qLearningEpisode!(env::DiscreteResourceEnv, Q, cfg, gamma::Float32, episode::Int, rng)
     rawReturn = 0f0
     trainReturn = 0f0
     alpha = alphaByEpisode(cfg, episode)
     while !terminated(env)
-        # update from the current discretized state
+        # Current grid cell is the state used for this TD update.
         stateIdx = observe(env)
         sState = copy(env.state)
         a = behaviorAction(env, Q, cfg, episode; rng = rng)
@@ -372,7 +372,7 @@ function qLearningEpisode!(env::DiscreteResourceEnv, Q, cfg, gamma::Float32, epi
         spState = copy(env.state)
         trainR = shapedReward(rawR, sState, spState, terminated(env), gamma, cfg)
 
-        # bootstrap from the best feasible next action
+        # Bellman backup: reward now plus the best reachable future value.
         target = if terminated(env)
             trainR
         else
@@ -386,7 +386,9 @@ function qLearningEpisode!(env::DiscreteResourceEnv, Q, cfg, gamma::Float32, epi
     return (raw_return = rawReturn, train_return = trainReturn)
 end
 
-# retain alternate tabular update support
+# This is also from the old SARSA experiments
+
+# SARSA on-policy TD updates, with lambda traces
 function sarsaEpisode!(env::DiscreteResourceEnv, Q, cfg, gamma::Float32, episode::Int, rng; use_traces::Bool = false)
     rawReturn = 0f0
     trainReturn = 0f0
@@ -394,7 +396,6 @@ function sarsaEpisode!(env::DiscreteResourceEnv, Q, cfg, gamma::Float32, episode
     traceLambdaValue = traceLambda(cfg)
     traces = Dict{NTuple{6, Int}, Float32}()
 
-    # carry the behavior action into the next update
     stateIdx = observe(env)
     a = behaviorAction(env, Q, cfg, episode; rng = rng)
 
@@ -409,7 +410,6 @@ function sarsaEpisode!(env::DiscreteResourceEnv, Q, cfg, gamma::Float32, episode
         bootstrap = terminated(env) ? 0f0 : gamma * Q[spIdx..., nextAction]
         delta = trainR + bootstrap - Q[stateIdx..., a]
 
-        # optionally spread the td error through traces
         if use_traces
             decayTraces!(traces, gamma * traceLambdaValue)
             key = (stateIdx..., a)
@@ -429,14 +429,30 @@ function sarsaEpisode!(env::DiscreteResourceEnv, Q, cfg, gamma::Float32, episode
     return (raw_return = rawReturn, train_return = trainReturn)
 end
 
-# run the selected tabular training loop
+function decayTraces!(traces::Dict{NTuple{6, Int}, Float32}, factor::Float32)
+    expired = NTuple{6, Int}[]
+    for (key, value) in traces
+        newValue = value * factor
+        if newValue <= 1f-5
+            push!(expired, key)
+        else
+            traces[key] = newValue
+        end
+    end
+    for key in expired
+        delete!(traces, key)
+    end
+    return traces
+end
+
+# Training driver for tabular method
 function trainTabular(env::DiscreteResourceEnv, cfg)
     rng = MersenneTwister(cfg.training.seed)
     Q = initQTable(env)
     history = TrainingHistory()
     gamma = Float32(cfg.training.gamma)
     method = tabularMethod(cfg)
-    # keep long tabular runs observable in the repl
+    # Long tabular runs need a simple cockpit-style progress readout.
     progress = TrainingProgress(
         tabularAlgorithmName(cfg),
         cfg.training.episodes;
@@ -446,7 +462,7 @@ function trainTabular(env::DiscreteResourceEnv, cfg)
 
     for episode in 1:cfg.training.episodes
         reset!(env)
-        # select the configured tabular update rule
+        # Dispatch to Q-learning, SARSA, or SARSA(lambda). SARSA is for experimentation
         rollout = if method == :sarsa
             sarsaEpisode!(env, Q, cfg, gamma, episode, rng; use_traces = false)
         elseif method == :sarsa_lambda
@@ -456,7 +472,7 @@ function trainTabular(env::DiscreteResourceEnv, cfg)
         end
 
         evalValue = NaN
-        # evaluate sparsely to limit training overhead
+        # Check policy quality every so often without slowing every episode
         if episode % cfg.training.eval_every == 0 || episode == 1 || episode == cfg.training.episodes
             evalValue = evaluateTabular(
                 env,
@@ -487,5 +503,4 @@ function trainTabular(env::DiscreteResourceEnv, cfg)
     return (Q = Q, history = history, eval_env = finalEval.env, eval_trajectory = finalEval.trajectory)
 end
 
-# keep the q learning entry alias
 trainQLearning(env::DiscreteResourceEnv, cfg) = trainTabular(env, cfg)

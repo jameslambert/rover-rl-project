@@ -1,16 +1,16 @@
-# convert parsed toml to property access
+# Turn TOML into config objects
 function toNamedTuple(x)
     x isa Dict || return x
     return (; (Symbol(k) => toNamedTuple(v) for (k, v) in x)...)
 end
 
-# convert config values back to dictionaries
+# Convert configs back to dicts
 function toDict(x)
     x isa NamedTuple || return x
     return Dict{String, Any}(String(k) => toDict(v) for (k, v) in pairs(x))
 end
 
-# merge nested config patches
+# Merge nested configs
 function mergeDicts(base::Dict, patch::Dict)
     out = Dict{String, Any}(String(k) => deepcopy(v) for (k, v) in base)
     for (k, v) in patch
@@ -23,10 +23,10 @@ function mergeDicts(base::Dict, patch::Dict)
     return out
 end
 
-# load toml into property style config
+# Load a TOML config
 loadConfig(path::AbstractString) = toNamedTuple(TOML.parsefile(path))
 
-# override config values for tests
+# For overriding just a few config values in the tests
 function patchConfig(cfg::NamedTuple, patch::Dict)
     return toNamedTuple(mergeDicts(toDict(cfg), patch))
 end

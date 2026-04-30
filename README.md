@@ -88,12 +88,6 @@ Train tabular Q-learning:
 julia --project=. scripts/train_tabular.jl configs/minimum.toml
 ```
 
-Run a longer, finer Q-learning configuration:
-
-```bash
-julia --project=. scripts/train_tabular.jl configs/minimum_fine_long_qlearning.toml
-```
-
 Train the DQN baseline:
 
 ```bash

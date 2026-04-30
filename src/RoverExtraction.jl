@@ -22,12 +22,15 @@ include("tabular.jl")
 include("dqn.jl")
 include("visualization.jl")
 include("io.jl")
+include("reporting.jl")
 
 export ACTIONS,
        DRILL_ACTION,
        DEPOSIT_ACTION,
+       COMPLETE_ACTION,
        drillAction,
        depositAction,
+       completeAction,
        motionActionCount,
        motionActionDeltas,
        RoverState,
@@ -58,6 +61,7 @@ export ACTIONS,
        trainDqn,
        evaluateDqn,
        greedyActionDqn,
+       greedyValidActionDqn,
        movingAverage,
        saveHistory,
        loadHistory,
@@ -72,6 +76,8 @@ export ACTIONS,
        plotVisitHeatmap,
        plotDepotSummary,
        plotRunComparison,
-       exportStandardFigures
+       exportStandardFigures,
+       reportSummaryRow,
+       writeReportSummaryTables
 
 end

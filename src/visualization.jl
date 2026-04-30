@@ -1,9 +1,9 @@
-# accept either an environment or raw config
+# Plotting code assisted by CHATGPT
+
 function cfgFromEnvOrCfg(env_or_cfg)
     return hasproperty(env_or_cfg, :cfg) ? env_or_cfg.cfg : env_or_cfg
 end
 
-# read optional plot unit labels
 function unitLabel(cfg, section::Symbol, name::Symbol, fallback::AbstractString)
     isnothing(cfg) && return fallback
     hasproperty(cfg, section) || return fallback
@@ -11,57 +11,90 @@ function unitLabel(cfg, section::Symbol, name::Symbol, fallback::AbstractString)
     return hasproperty(sectionCfg, name) ? String(getproperty(sectionCfg, name)) : fallback
 end
 
-# attach reward units when available
+function isDollarUnit(unit::AbstractString)
+    normalized = replace(lowercase(strip(unit)), "\$" => "usd")
+    return normalized in ("usd", "us dollars", "dollars")
+end
+
+function normalizedRewardConfig(cfg)
+    return !isnothing(cfg) && !hasproperty(cfg, :economics)
+end
+
+function rewardPlotScale(cfg)
+    unit = unitLabel(cfg, :units, :reward_unit, "")
+    isDollarUnit(unit) && return 1000.0
+    return 1.0
+end
+
 function rewardLabel(cfg)
     unit = unitLabel(cfg, :units, :reward_unit, "")
+    if isDollarUnit(unit) || normalizedRewardConfig(cfg)
+        return "return (thousands USD)"
+    end
     return isempty(unit) ? "return" : "return ($unit)"
 end
 
-# attach distance units when available
+function valuePlotScale(cfg)
+    unit = unitLabel(cfg, :units, :carried_value_unit, "")
+    isDollarUnit(unit) && return 1000.0
+    return 1.0
+end
+
+function valueLabel(cfg)
+    unit = unitLabel(cfg, :units, :carried_value_unit, "")
+    if isDollarUnit(unit) || normalizedRewardConfig(cfg)
+        return "thousands USD"
+    end
+    return isempty(unit) ? "value" : unit
+end
+
 function distanceLabel(cfg, axis::AbstractString)
     unit = unitLabel(cfg, :units, :distance_unit, "")
     return isempty(unit) ? axis : "$axis ($unit)"
 end
 
-# plot raw and evaluated return
 function plotLearningCurves(history::TrainingHistory; window::Int = 20, cfg = nothing, savepath::Union{Nothing, AbstractString} = nothing)
+    rewardScale = rewardPlotScale(cfg)
+    rawReturn = history.raw_return ./ rewardScale
+    evalReturn = history.eval_return ./ rewardScale
     p = plot(
         history.episodes,
-        history.raw_return;
+        rawReturn;
         label = "raw return",
         xlabel = "episode",
         ylabel = rewardLabel(cfg),
         title = "Learning curve",
         lw = 2,
     )
-    plot!(p, history.episodes, movingAverage(history.raw_return; window = window); label = "raw moving avg", lw = 3)
+    plot!(p, history.episodes, movingAverage(rawReturn; window = window); label = "raw moving avg", lw = 3)
 
     good = .!isnan.(history.eval_return)
     if any(good)
-        scatter!(p, history.episodes[good], history.eval_return[good]; label = "eval return", ms = 3)
+        scatter!(p, history.episodes[good], evalReturn[good]; label = "eval return", ms = 3)
     end
 
     isnothing(savepath) || savefig(p, savepath)
     return p
 end
 
-# compare raw and shaped rewards
 function plotRewardBreakdown(history::TrainingHistory; window::Int = 20, cfg = nothing, savepath::Union{Nothing, AbstractString} = nothing)
+    rewardScale = rewardPlotScale(cfg)
+    rawReturn = history.raw_return ./ rewardScale
+    trainReturn = history.train_return ./ rewardScale
     p = plot(
         history.episodes,
-        movingAverage(history.raw_return; window = window);
+        movingAverage(rawReturn; window = window);
         label = "raw reward",
         xlabel = "episode",
         ylabel = "moving average " * rewardLabel(cfg),
         title = "Reward curves",
         lw = 3,
     )
-    plot!(p, history.episodes, movingAverage(history.train_return; window = window); label = "training reward", lw = 3, linestyle = :dash)
+    plot!(p, history.episodes, movingAverage(trainReturn; window = window); label = "training reward", lw = 3, linestyle = :dash)
     isnothing(savepath) || savefig(p, savepath)
     return p
 end
 
-# visualize where value can be collected
 function plotResourceField(env_or_cfg; grid_n::Int = 100, savepath::Union{Nothing, AbstractString} = nothing)
     cfg = cfgFromEnvOrCfg(env_or_cfg)
     fg = fieldGrid(cfg; nx = grid_n, ny = grid_n)
@@ -81,7 +114,6 @@ function plotResourceField(env_or_cfg; grid_n::Int = 100, savepath::Union{Nothin
     return p
 end
 
-# overlay a policy path on the field
 function plotTrajectory(env_or_cfg, trajectory::AbstractVector{<:RoverState}; savepath::Union{Nothing, AbstractString} = nothing)
     cfg = cfgFromEnvOrCfg(env_or_cfg)
     p = plotResourceField(cfg)
@@ -94,7 +126,6 @@ function plotTrajectory(env_or_cfg, trajectory::AbstractVector{<:RoverState}; sa
     return p
 end
 
-# show where the rover spends time
 function plotVisitHeatmap(env_or_cfg, trajectory::AbstractVector{<:RoverState}; nbins::Int = 25, savepath::Union{Nothing, AbstractString} = nothing)
     cfg = cfgFromEnvOrCfg(env_or_cfg)
     h = zeros(Float64, nbins, nbins)
@@ -112,15 +143,14 @@ function plotVisitHeatmap(env_or_cfg, trajectory::AbstractVector{<:RoverState}; 
     return p
 end
 
-# show extraction and return behavior
 function plotDepotSummary(history::TrainingHistory; window::Int = 20, cfg = nothing, savepath::Union{Nothing, AbstractString} = nothing)
-    valueUnit = unitLabel(cfg, :units, :carried_value_unit, "value")
+    valueScale = valuePlotScale(cfg)
     p = plot(
         history.episodes,
-        movingAverage(history.deposited_value; window = window) ./ 1000;
+        movingAverage(history.deposited_value ./ valueScale; window = window);
         label = "deposited value",
         xlabel = "episode",
-        ylabel = "moving average (thousands $valueUnit)",
+        ylabel = "moving average ($(valueLabel(cfg)))",
         title = "Depot and extraction summary",
         lw = 3,
         yaxis = :left,
@@ -133,20 +163,27 @@ function plotDepotSummary(history::TrainingHistory; window::Int = 20, cfg = noth
     return p
 end
 
-# compare saved training histories
 function plotRunComparison(histories::AbstractVector{TrainingHistory}, labels::AbstractVector{<:AbstractString}; metric::Symbol = :eval_return,
-                             window::Int = 20, savepath::Union{Nothing, AbstractString} = nothing)
-    p = plot(xlabel = "episode", ylabel = String(metric), title = "Run comparison")
-    for (history, label) in zip(histories, labels)
+                             window::Int = 20, cfgs = nothing, savepath::Union{Nothing, AbstractString} = nothing)
+    cfgForLabel = isnothing(cfgs) || isempty(cfgs) ? nothing : first(cfgs)
+    ylabel = metric in (:raw_return, :train_return, :eval_return) ? rewardLabel(cfgForLabel) :
+             metric == :deposited_value ? valueLabel(cfgForLabel) :
+             String(metric)
+    p = plot(xlabel = "episode", ylabel = ylabel, title = "Run comparison")
+    for (i, (history, label)) in enumerate(zip(histories, labels))
+        cfg = isnothing(cfgs) ? nothing : cfgs[i]
         y = getproperty(history, metric)
-        yPlot = metric in (:raw_return, :train_return, :deposited_value) ? movingAverage(y; window = window) : y
+        scale = metric in (:raw_return, :train_return, :eval_return) ? rewardPlotScale(cfg) :
+                metric == :deposited_value ? valuePlotScale(cfg) :
+                1.0
+        yScaled = y ./ scale
+        yPlot = metric in (:raw_return, :train_return, :deposited_value) ? movingAverage(yScaled; window = window) : yScaled
         plot!(p, history.episodes, yPlot; label = label, lw = 3)
     end
     isnothing(savepath) || savefig(p, savepath)
     return p
 end
 
-# write the common report figures
 function exportStandardFigures(outdir::AbstractString, env_or_cfg, history::TrainingHistory, trajectory::AbstractVector{<:RoverState})
     mkpath(outdir)
     cfg = cfgFromEnvOrCfg(env_or_cfg)
