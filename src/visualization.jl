@@ -153,11 +153,30 @@ function plotDepotSummary(history::TrainingHistory; window::Int = 20, cfg = noth
         ylabel = "moving average ($(valueLabel(cfg)))",
         title = "Depot and extraction summary",
         lw = 3,
-        yaxis = :left,
+        color = :blue,
+        legend = :topleft,
     )
     p2 = twinx(p)
-    plot!(p2, history.episodes, movingAverage(Float64.(history.drill_count); window = window); label = "drill count", lw = 2, linestyle = :dash, yaxis = :right)
-    plot!(p2, history.episodes, movingAverage(Float64.(history.deposit_count); window = window); label = "deposit count", lw = 2, linestyle = :dot, yaxis = :right)
+    plot!(
+        p2,
+        history.episodes,
+        movingAverage(Float64.(history.drill_count); window = window);
+        label = "drill count",
+        lw = 2,
+        linestyle = :dash,
+        color = :orange,
+        legend = :topright,
+    )
+    plot!(
+        p2,
+        history.episodes,
+        movingAverage(Float64.(history.deposit_count); window = window);
+        label = "deposit count",
+        lw = 2,
+        linestyle = :dot,
+        color = :green,
+        legend = :topright,
+    )
     yaxis!(p2, "moving average (count)")
     isnothing(savepath) || savefig(p, savepath)
     return p
