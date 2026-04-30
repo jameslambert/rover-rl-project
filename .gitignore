@@ -17,8 +17,6 @@ artifacts/
 Thumbs.db
 
 # Project outputs
-figures/*.png
-figures/*.pdf
 runs/*
 !runs/.gitkeep
 !figures/.gitkeep
