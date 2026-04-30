@@ -1,0 +1,11 @@
+algorithm: tabular_q_learning
+episodes: 22000
+final raw return: 375904.7188 USD
+final train return: 335631.1562 USD
+latest eval return: 375976.7188 USD
+final deposited value: 285292.7500 USD
+final total distance: 6399.9966 m
+final drill count: 27
+final deposit count: 6
+final epsilon: 0.0600
+final loss: NaN

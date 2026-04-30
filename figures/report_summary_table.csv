@@ -1,0 +1,3 @@
+run,algorithm,episodes,best_eval_return,latest_eval_return,policy_return,policy_deposited,policy_distance,policy_drills,policy_deposits,policy_steps,ending,clean_end,config
+base_dqn_20260429_212227,dqn,6000,1.506846625e6,1.43251125e6,1.5068455939750671e6,1.417852e6,5550.0,40,4,156,complete,true,final_dqn_20min.toml
+minimum_q_learning_20260429_214416,tabular_q_learning,22000,382428.09375,375976.71875,375976.75636291504,285292.75,6266.66357421875,27,6,128,complete,true,final_qlearning_20min.toml

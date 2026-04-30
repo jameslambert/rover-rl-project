@@ -1,0 +1,15 @@
+algorithm: dqn
+episodes: 6000
+final raw return: 1267849.6250 USD
+final train return: 1189815.1250 USD
+latest eval return: 1432511.2500 USD
+final deposited value: 1178293.7500 USD
+final total distance: 5950.0000 m
+final drill count: 35
+final deposit count: 4
+final epsilon: 0.0600
+final loss: 0.006669
+saved policy selection: best eval checkpoint
+saved policy episode: 4350
+saved policy eval return: 1506846.6250
+final episode policy also saved: dqn_agent_final.bin
